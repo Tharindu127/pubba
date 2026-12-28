@@ -242,7 +242,7 @@ test("pubba serve: /ask falls through to the AI, /ai answers alone, and the visi
   await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
-    const ask = (await (await fetch(`${base}/ask?query=${encodeURIComponent(UNANSWERED)}&trail=role:0`, { headers: { "x-forwarded-for": "203.0.113.7, 10.0.0.1" } })).json()) as Record<string, any>;
+    const ask = (await (await fetch(`${base}/ask?query=${encodeURIComponent(UNANSWERED)}&trail=role:0`, { headers: { "x-forwarded-for": "10.9.9.9, 203.0.113.7" } })).json()) as Record<string, any>;
     assert.equal(ask.kind, "ai");
     assert.equal(ask.text, "Yes, remote.");
     assert.equal(ask.action.id, "project:kiri-wallet");
@@ -329,6 +329,31 @@ test("1.3: a counter that fails turns the AI off for that question, not the limi
   assert.equal(r.kind, "none", "the guide keeps its own reply");
 });
 
+test("a forged x-forwarded-for doesn't get past the per-visitor limit", async () => {
+  const visitorFor = async (trustProxy: boolean | number, header?: string) => {
+    let seen: string | undefined;
+    const server = serve(pubba, { port: 0, trustProxy, ai: { async answer({ visitor }) { seen = visitor; return null; } } });
+    await once(server, "listening");
+    try {
+      await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/ai?query=q`, header ? { headers: { "x-forwarded-for": header } } : {})).text();
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+    return seen;
+  };
+  assert.equal(await visitorFor(true, "10.0.0.1, 203.0.113.7"), "203.0.113.7");
+  assert.equal(await visitorFor(true, "10.0.0.2, 10.0.0.3, 203.0.113.7"), "203.0.113.7");
+  assert.equal(await visitorFor(2, "10.0.0.1, 203.0.113.7, 192.0.2.1"), "203.0.113.7", "two proxies: the second from the end");
+  assert.match(String(await visitorFor(2, "10.0.0.1")), /127\.0\.0\.1/, "fewer addresses than proxies: the socket's address");
+  assert.match(String(await visitorFor(false, "10.0.0.1")), /127\.0\.0\.1/, "no proxy trusted: the header is ignored");
+
+  let calls = 0;
+  const handle = aiHandler(createAI(pubba, { provider: { name: "fake", async complete() { calls++; return '{"answerable":true,"answer":"x","ids":[]}'; } }, perVisitor: { max: 2, windowMs: 3_600_000 } }));
+  for (let i = 0; i < 6; i++) await handle(new Request("https://site.example/api/ai?query=q", { headers: { "x-forwarded-for": `10.0.0.${i}, 203.0.113.7` } }));
+  assert.equal(calls, 2);
+});
+
 test("1.3: aiHandler answers web requests for remoteAI, GET or POST", async () => {
   const asked: { question: string; trail: string[]; visitor?: string }[] = [];
   const ai = {
@@ -338,7 +363,7 @@ test("1.3: aiHandler answers web requests for remoteAI, GET or POST", async () =
     },
   };
   const handle = aiHandler(ai);
-  const get = await handle(new Request(`https://site.example/api/ai?query=${encodeURIComponent("open to remote?")}&trail=role:0,%20project:kiri-wallet`, { headers: { "x-forwarded-for": "203.0.113.7, 10.0.0.1" } }));
+  const get = await handle(new Request(`https://site.example/api/ai?query=${encodeURIComponent("open to remote?")}&trail=role:0,%20project:kiri-wallet`, { headers: { "x-forwarded-for": "10.9.9.9, 203.0.113.7" } }));
   assert.equal(get.status, 200);
   assert.equal(get.headers.get("cache-control"), "no-store");
   assert.deepEqual(await get.json(), { text: "Yes, remote.", ids: ["project:kiri-wallet"] });

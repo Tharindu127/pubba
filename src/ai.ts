@@ -433,16 +433,17 @@ export interface AIHandlerOptions {
   /** Allow this origin to call from a browser (`*` for any). Default: same origin only. */
   cors?: string;
   /**
-   * Who is asking, for the per-visitor limit. Default: the first address in
-   * `x-forwarded-for`, else `x-real-ip`, as hosts like Vercel and Netlify set
-   * them. Without a proxy that sets them, a visitor could send their own, so
-   * pass a session id or the platform's own client address instead.
+   * Who is asking, for the per-visitor limit. Default: the last address in
+   * `x-forwarded-for` (the one the nearest proxy added; a visitor can send the
+   * ones before it), else `x-real-ip`. Behind more than one proxy, or without
+   * one that sets them, pass a session id or the platform's own client address
+   * instead.
    */
   visitor?: (request: Request) => string | undefined;
 }
 
-const firstAddress = (request: Request) =>
-  request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || undefined;
+const nearestAddress = (request: Request) =>
+  request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || request.headers.get("x-real-ip")?.trim() || undefined;
 
 /**
  * The site's AI as a web request handler, for `remoteAI` in the browser:
@@ -489,7 +490,7 @@ export function aiHandler(ai: GuideAI, o: AIHandlerOptions = {}): (request: Requ
     trail = trail.map((x) => x.trim()).filter(Boolean).slice(-24);
     if (!query) return none();
     try {
-      const visitor = (o.visitor ?? firstAddress)(request);
+      const visitor = (o.visitor ?? nearestAddress)(request);
       const answer = await ai.answer({ question: query, trail, ...(visitor ? { visitor } : {}) });
       return answer ? json({ text: answer.text, ids: answer.ids }) : none();
     } catch {

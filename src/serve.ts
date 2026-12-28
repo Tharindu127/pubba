@@ -117,8 +117,13 @@ export interface ServeOptions {
   cors?: string;
   /** The site's AI (`createAI` from `pubba/ai`): /ask uses it when the guide has no answer, and /ai serves `remoteAI`. */
   ai?: GuideAI;
-  /** Behind a proxy: take the visitor's address (for the AI's per-visitor limit) from `x-forwarded-for`. Default false. */
-  trustProxy?: boolean;
+  /**
+   * Behind a proxy: take the visitor's address (for the AI's per-visitor limit)
+   * from `x-forwarded-for`. `true` is one proxy, a number is how many are in
+   * front. Each proxy adds the address it saw at the end, so it's counted from
+   * the end: whatever comes before could be the visitor's own. Default false.
+   */
+  trustProxy?: boolean | number;
 }
 
 const trailOf = (s: string | null) => list(s).slice(-24);
@@ -143,11 +148,17 @@ export function serve(pubba: Pubba, { port = 8787, host = "127.0.0.1", cors, ai,
       return res.end();
     }
     if (req.method !== "GET") return reply(res, 405, { error: "GET only" });
-    const url = new URL(req.url ?? "/", "http://pubba.local");
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://pubba.local");
+    } catch {
+      return reply(res, 400, { error: "malformed address" });
+    }
     const op = url.pathname.replace(/^\/+|\/+$/g, "");
     if (op === "health" || op === "") return reply(res, 200, { ok: true, pubba: VERSION, entities: pubba.graph.entities.size + pubba.graph.unlinked.size, links: pubba.graph.links.length });
     if (ai && (op === "ask" || op === "ai")) {
-      const forwarded = trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0]!.trim() : "";
+      const proxies = Number(trustProxy);
+      const forwarded = proxies > 0 ? list(String(req.headers["x-forwarded-for"] ?? "")).at(-proxies) : undefined;
       const visitor = forwarded || req.socket.remoteAddress || undefined;
       const question = (url.searchParams.get("query") ?? "").slice(0, 300);
       const trail = trailOf(url.searchParams.get("trail"));
@@ -190,6 +201,7 @@ type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; par
 
 /** One MCP (JSON-RPC 2.0) message in, the response out (null for notifications). Read-only tools over the graph. */
 export function handleMcp(pubba: Pubba, msg: Rpc, name = "pubba"): Record<string, unknown> | null {
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } };
   const ok = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id ?? null, result });
   const err = (code: number, message: string) => ({ jsonrpc: "2.0", id: msg.id ?? null, error: { code, message } });
   if (msg.id === undefined || msg.id === null) return null;
@@ -235,7 +247,12 @@ export function serveMcp(pubba: Pubba, input: NodeJS.ReadableStream = process.st
         output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })}\n`);
         continue;
       }
-      const res = handleMcp(pubba, msg, name);
+      let res: Record<string, unknown> | null;
+      try {
+        res = handleMcp(pubba, msg, name);
+      } catch {
+        res = { jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32603, message: "could not answer" } };
+      }
       if (res) output.write(`${JSON.stringify(res)}\n`);
     }
   });

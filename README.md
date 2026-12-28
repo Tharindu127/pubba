@@ -382,10 +382,11 @@ export const POST = GET;
   instead of an unlimited bill.
 - **`aiHandler`** takes `GET ?query=&trail=a,b` or a `POST` of
   `{ query, trail }`, and answers `{ text, ids }` or `{ text: null }`. The
-  visitor for the per-visitor limit is the first `x-forwarded-for` address
-  (as Vercel and Netlify set it); without such a proxy, pass
-  `visitor: (request) => …` (a session id, or the platform's client address),
-  since a visitor could send that header themselves. `cors` allows another
+  visitor for the per-visitor limit is the last `x-forwarded-for` address, the
+  one the nearest proxy added, since a visitor can send the ones before it.
+  That's right on Vercel and behind a single proxy. Behind more than one, or
+  on a host that adds its own address last, pass `visitor: (request) => …`
+  (a session id, or the platform's client address). `cors` allows another
   origin.
 - `askAsync` is TypeScript only. Apps on the other runtimes call the site's
   `/ask` or `/ai` endpoint.
@@ -426,7 +427,7 @@ See [packages/python](packages/python/README.md).
 ### Kotlin and Java (Android, JVM)
 
 ```kotlin
-implementation("com.tharinduathapaththu:pubba:1.3.0")
+implementation("com.tharinduathapaththu:pubba:1.3.1")
 ```
 
 ```kotlin
@@ -509,7 +510,8 @@ npx pubba mcp pubba.bundle.json
   comes from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`;
   `--ai-daily` and `--ai-per-visitor` set the limits, `--ai-knowledge` a
   knowledge file of your own, and `--trust-proxy` takes the visitor's address
-  from `x-forwarded-for`. The AI is off while the file named by
+  from the end of `x-forwarded-for`, where your proxy adds it (`--trust-proxy 2`
+  with two proxies in front, such as a CDN and a load balancer). The AI is off while the file named by
   `--ai-off-file` exists, so `touch` stops it without a restart. Each
   question logs one line to stderr: the provider, the outcome and the time,
   never the text.

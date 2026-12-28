@@ -16,7 +16,7 @@ Usage:
   pubba compile  <pubba.json> --out <file> [--with-data]   the bundle every runtime loads
   pubba serve    <pubba.json|bundle> [--port 8787] [--host 127.0.0.1] [--cors <origin>]   read-only HTTP API
                  [--ai claude|openai|gemini] [--ai-model <id>] [--ai-knowledge <file>] [--ai-daily <n>] [--ai-per-visitor <n per hour>]
-                 [--ai-off-file <path>] [--trust-proxy]   the site's AI for questions the guide can't answer;
+                 [--ai-off-file <path>] [--trust-proxy [<how many>]]   the site's AI for questions the guide can't answer;
                  keys from ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY; the AI is off while the off-file exists
   pubba mcp      <pubba.json|bundle> [--name <server name>]   MCP server over stdio, for AI assistants
   pubba inspect  <pubba.json>                    counts of entities and links, by type and kind
@@ -74,6 +74,8 @@ function main(argv: string[]): number {
       const host = flag(rest, "--host") ?? "127.0.0.1";
       const cors = flag(rest, "--cors");
       const kind = flag(rest, "--ai");
+      const proxies = flag(rest, "--trust-proxy");
+      const trustProxy = proxies !== undefined && /^\d+$/.test(proxies) ? Number(proxies) : rest.includes("--trust-proxy");
       let ai: ReturnType<typeof createAI> | undefined;
       if (kind) {
         const provider = aiProvider(kind, flag(rest, "--ai-model"));
@@ -91,7 +93,7 @@ function main(argv: string[]): number {
           onOutcome: (o) => console.error(`ai ${o.provider} ${o.outcome}${o.ms === undefined ? "" : ` ${o.ms}ms`}${o.detail ? ` (${o.detail})` : ""}`),
         });
       }
-      serve(pubba, { port, host, ...(cors ? { cors } : {}), ...(ai ? { ai } : {}), trustProxy: rest.includes("--trust-proxy") }).on("listening", () =>
+      serve(pubba, { port, host, ...(cors ? { cors } : {}), ...(ai ? { ai } : {}), trustProxy }).on("listening", () =>
         console.error(`pubba ${VERSION} on http://${host}:${port}  (GET /match?query=… /next?trail=a,b /related?id=… /ask?query=… /explain?from=…&to=…${ai ? " /ai?query=…" : ""})`)
       );
       return -1;

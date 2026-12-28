@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.1 (29 Dec 2026)
+
+Security fixes for the TypeScript server tools: `pubba serve`, `pubba mcp` and
+`aiHandler`. The runtimes and every answer stay as they were.
+
+- **Fixed:** a request with a malformed address, such as `//`, stopped
+  `pubba serve` (since 0.4.0). It now gets a 400 and the server keeps running.
+  Only servers reachable by others (`--host`) were exposed.
+- **Fixed:** valid JSON that isn't a valid request, such as a line with only
+  `null`, stopped `pubba mcp`. It now gets a JSON-RPC error and the server
+  keeps running. Only the program that started it could send one.
+- **Fixed:** behind a proxy that appends to `x-forwarded-for`, a visitor could
+  forge an address and get past the AI's per-visitor limit (the daily limit
+  still held). `serve --trust-proxy` and `aiHandler` now read the address the
+  nearest proxy added, the last one, instead of the first.
+  **With two or more proxies in front,** pass how many (`--trust-proxy 2`, or
+  `trustProxy: 2`), and your own `visitor` to `aiHandler`; otherwise visitors
+  share one limit. Vercel sends a single address, so nothing changes there.
+
 ## 1.3.0 (20 Nov 2026)
 
 The site's AI, ready for serverless hosts. Server-side TypeScript only: the

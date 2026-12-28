@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- No changes to the Dart runtime. Released with pubba 1.3.1, which has security
+  fixes for the TypeScript server tools.
+
 ## 1.3.0
 
 - No changes to the Dart runtime. Released with pubba 1.3.0, whose shared AI
