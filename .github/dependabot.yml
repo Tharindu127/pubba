@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # A release has to be out for a week first, so a bad one has time to be caught.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      # From v6 on, upgrading accepts Gradle's proprietary terms for its caching.
+      - dependency-name: "gradle/actions*"
+        update-types: ["version-update:semver-major"]
