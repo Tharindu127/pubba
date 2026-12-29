@@ -284,6 +284,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       issues: write
       pull-requests: read
@@ -308,23 +309,49 @@ jobs:
                 return null;
               }
             };
-            const mark = (ok) => (ok ? "pass" : "**FAIL**");
+
+            // GitHub cancels a job after about 15 minutes when it has no Mac to run it on.
+            // Nothing ran, so that's "not checked", not a failure.
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { owner, repo, run_id: context.runId, filter: "latest", per_page: 100 }).catch(() => []);
+            const noMac = (list) => list.length > 0 && list.every((j) => j.conclusion === "cancelled" && !j.runner_name && j.labels.some((l) => l.startsWith("macos")));
+            const unfinishedTests = jobs.filter((j) => j.name.startsWith("tests / ") && !["success", "skipped"].includes(j.conclusion));
+            const swiftTestsSkipped = needs.tests.result !== "success" && noMac(unfinishedTests);
+            const swiftPackageSkipped = needs["published-swift"].result !== "success" && noMac(jobs.filter((j) => j.name === "published-swift"));
+            const NOT_CHECKED = "not checked";
 
             // Health
             const reg = JSON.parse(needs.registries.outputs.json || "{}");
             const tag = needs.registries.outputs.tag || "?";
             const checks = [
-              ["Tests, every runtime (CI)", needs.tests.result],
+              ...(swiftTestsSkipped
+                ? [["Tests, every runtime but Swift (CI)", "success"], ["Swift tests (CI)", NOT_CHECKED]]
+                : [["Tests, every runtime (CI)", needs.tests.result]]),
               ["npm package vs conformance", needs["published-npm"].result, needs["published-npm"].outputs.version],
               ["PyPI package vs conformance", needs["published-pypi"].result, needs["published-pypi"].outputs.version],
               ["pub.dev package vs conformance", needs["published-pubdev"].result, needs["published-pubdev"].outputs.version],
               ["Packagist package vs conformance", needs["published-packagist"].result, needs["published-packagist"].outputs.version],
               ["Maven Central package vs conformance", needs["published-maven"].result, needs["published-maven"].outputs.version],
-              ["Swift Package vs the reference's answers", needs["published-swift"].result, needs["published-swift"].outputs.version],
+              ["Swift Package vs the reference's answers", swiftPackageSkipped ? NOT_CHECKED : needs["published-swift"].result, needs["published-swift"].outputs.version],
             ];
-            for (const [name, result] of checks) if (result !== "success") problems.push(`${name}: ${result}`);
+            const notChecked = checks.filter(([, result]) => result === NOT_CHECKED).map(([name]) => name);
+            for (const [name, result] of checks) if (result !== "success" && result !== NOT_CHECKED) problems.push(`${name}: ${result}`);
+
+            // One week without a Mac is only noted. Unchecked since an earlier week's report, it's a problem.
+            if (notChecked.length) {
+              const reports = (await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: "all", labels: "weekly-report", sort: "created", direction: "desc", per_page: 100 }))
+                .filter((i) => i.user.type === "Bot");
+              for (const name of notChecked) {
+                let since;
+                for (const i of reports) {
+                  if (!(i.body || "").split("\n").some((line) => line.startsWith(`| ${name} |`) && line.includes(NOT_CHECKED))) break;
+                  since = i.created_at;
+                }
+                if (since && Date.now() - Date.parse(since) >= 5 * 86400000) problems.push(`${name}: not checked since ${since.slice(0, 10)}, GitHub had no Mac available`);
+              }
+            }
+            const mark = (result) => (result === "success" ? "pass" : result === NOT_CHECKED ? `${NOT_CHECKED} (GitHub had no Mac available)` : `**FAIL** (${result})`);
             let md = `## Health\n\n| Check | Version | Result |\n| --- | --- | --- |\n`;
-            md += checks.map(([name, result, v]) => `| ${name} | ${v || "-"} | ${mark(result === "success")}${result === "success" ? "" : ` (${result})`} |`).join("\n") + "\n\n";
+            md += checks.map(([name, result, v]) => `| ${name} | ${v || "-"} | ${mark(result)} |`).join("\n") + "\n\n";
 
             // Versions
             const registries = reg.registries || {};
@@ -379,9 +406,11 @@ jobs:
 
             const head = problems.length
               ? `**${problems.length} problem${problems.length === 1 ? "" : "s"}:**\n\n${problems.map((p) => `- ${p}`).join("\n")}\n\n`
-              : `**All clear.** Every runtime passes, every registry has ${tag} and it passes the conformance suite.\n\n`;
+              : notChecked.length
+                ? `**No problems found, but Swift wasn't fully checked:** GitHub had no Mac available for ${notChecked.join(" and ")}. Everything else passes, and every registry has ${tag}.\n\n`
+                : `**All clear.** Every runtime passes, every registry has ${tag} and it passes the conformance suite.\n\n`;
             const body = `${head}${md}---\n[This run](${runUrl}). Read-only: this report never changes code or publishes anything.\n`;
-            const title = `Weekly check ${today}: ${problems.length ? `${problems.length} problem${problems.length === 1 ? "" : "s"}` : "all clear"}`;
+            const title = `Weekly check ${today}: ${problems.length ? `${problems.length} problem${problems.length === 1 ? "" : "s"}` : notChecked.length ? "no problems, Swift not checked" : "all clear"}`;
 
             await core.summary.addRaw(`# ${title}\n\n${body}`).write();
             if (dry) {

@@ -102,6 +102,9 @@ What it checks:
   user would, against the conformance suite. The Swift Package is resolved
   from GitHub at the latest tag and must give the TypeScript reference's
   answers.
+  When GitHub has no Mac to run Swift on, it's reported as "not checked"
+  rather than a failure, and becomes a problem if the next week's check can't
+  run it either.
 - **Versions:** every registry shows the latest git tag.
 - **Advisories:** `npm audit` on the build tools (the packages themselves have
   no runtime dependencies).
